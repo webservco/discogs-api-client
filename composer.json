@@ -27,7 +27,7 @@
         "webservco"
     ],
     "license" : "MIT",
-    "name" : "webservco/component-skeleton",
+    "name" : "webservco/discogs-api-client",
     "require": {
         "php" : "^8.4"
     },
