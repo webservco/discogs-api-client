@@ -13,16 +13,26 @@ use WebServCo\Discogs\Api\Client\Contract\Service\Time\TimeServiceInterface;
 use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 
+use function floor;
+use function max;
+use function min;
+use function round;
 use function sprintf;
 
 /**
- * Paces by Discogs's count only: the rate limit headers of the last response that had them. Discogs counts every
- * request from the IP, whatever program sends it, and only its count sees them all: so no count of the own requests is
- * kept. When the last count leaves `RESERVE` or fewer requests, it waits one slot, `WINDOW_SECONDS / limit`.
+ * Paces by Discogs's count of every request from the IP. Only the previous minute's requests drain during a minute.
  */
 final class HeaderRateLimiter implements RateLimiterInterface
 {
+    private float $countMinuteEnd = 0.0;
+
+    private ?float $countRequestTime = null;
+
+    private float $previousMinuteRequests = 0.0;
+
     private RateLimitState $rateLimitState;
+
+    private ?float $requestTime = null;
 
     public function __construct(
         private readonly LoggerInterface $logger,
@@ -39,32 +49,81 @@ final class HeaderRateLimiter implements RateLimiterInterface
     }
 
     /**
-     * A response without the headers, or a request without a response, changes nothing.
+     * Keep the send time of the request that produced this count, even if a later request has no count.
      */
     #[Override]
     public function recordRequest(?ResponseInterface $response): void
     {
-        if ($response === null) {
+        $state = $response === null
+            ? null
+            : $this->rateLimitStateFactory->createRateLimitState($response);
+        if ($state === null) {
             return;
         }
 
-        $this->rateLimitState = $this->rateLimitStateFactory->createRateLimitState($response) ?? $this->rateLimitState;
+        $requestTime = $this->requestTime ?? $this->timeService->now();
+        $window = RateLimitedClientInterface::WINDOW_SECONDS;
+        $minuteEnd = (floor($requestTime / $window) + 1.0) * $window;
+        if ($this->countRequestTime === null || $this->countMinuteEnd !== $minuteEnd) {
+            $this->previousMinuteRequests = $this->estimatePreviousMinuteRequests($state, $minuteEnd - $requestTime);
+        }
+
+        $this->countMinuteEnd = $minuteEnd;
+        $this->countRequestTime = $requestTime;
+        $this->rateLimitState = $state;
     }
 
-    /**
-     * The values of the headers are from before the request they answer: so the last response leaves `remaining - 1`.
-     */
     #[Override]
     public function waitBeforeRequest(): float
     {
-        $limit = $this->rateLimitState->limit;
-        $remaining = $this->rateLimitState->remaining;
-        if ($limit === null || $remaining === null || $remaining - 1 > RateLimitedClientInterface::RESERVE) {
+        $seconds = $this->waitForCapacity();
+        $this->requestTime = $this->timeService->now();
+
+        return $seconds;
+    }
+
+    private function estimatePreviousMinuteRequests(RateLimitState $state, float $secondsToMinuteEnd): float
+    {
+        if ($secondsToMinuteEnd <= RateLimitedClientInterface::MINUTE_ESTIMATE_CUTOFF_SECONDS) {
             return 0.0;
         }
 
-        $seconds = RateLimitedClientInterface::WINDOW_SECONDS / (float) $limit;
-        $reason = sprintf('the last response leaves %d of %d requests, from this IP', $remaining - 1, $limit);
+        $limit = $state->limit ?? 0;
+        $used = $state->used ?? $limit - ($state->remaining ?? $limit);
+
+        $estimate = (float) $used * RateLimitedClientInterface::WINDOW_SECONDS / $secondsToMinuteEnd;
+
+        return min((float) $limit, max(0.0, $estimate));
+    }
+
+    private function nextMinuteRequestTime(float $countRequestTime, int $limit, int $used): float
+    {
+        $window = RateLimitedClientInterface::WINDOW_SECONDS;
+        $previousWeight = ($this->countMinuteEnd - $countRequestTime) / $window;
+        // The headers are from before the request that produced them, so include that request.
+        $endCount = (float) ($used + 1) - $this->previousMinuteRequests * $previousWeight;
+        $nextPreviousRequests = min((float) $limit, round($endCount));
+        $nextSlot = $nextPreviousRequests > 0.0
+            ? $window / $nextPreviousRequests
+            : 0.0;
+
+        return $this->countMinuteEnd + RateLimitedClientInterface::MINUTE_MARGIN_SECONDS + $nextSlot;
+    }
+
+    private function sleepUntil(float $requestTime, int $remaining, int $limit, bool $crossesMinute): float
+    {
+        $seconds = $requestTime - $this->timeService->now();
+        if ($seconds <= 0.0) {
+            return 0.0;
+        }
+
+        $reason = sprintf(
+            'the last response leaves %d of %d requests, estimated %.2f from the previous minute, %s',
+            $remaining,
+            $limit,
+            $this->previousMinuteRequests,
+            $crossesMinute ? 'waiting for the next minute and its slot' : 'waiting for a slot in the same minute',
+        );
         $this->logger->debug(
             sprintf('Waiting %.3f seconds: %s.', $seconds, $reason),
             ['reason' => $reason, 'seconds' => $seconds],
@@ -72,5 +131,33 @@ final class HeaderRateLimiter implements RateLimiterInterface
         $this->timeService->sleep($seconds);
 
         return $seconds;
+    }
+
+    private function waitForCapacity(): float
+    {
+        $limit = $this->rateLimitState->limit;
+        $remaining = $this->rateLimitState->remaining;
+        $countRequestTime = $this->countRequestTime;
+        if (
+            $limit === null
+            || $remaining === null
+            || $countRequestTime === null
+            || $remaining - 1 > RateLimitedClientInterface::RESERVE
+        ) {
+            return 0.0;
+        }
+
+        if ($this->previousMinuteRequests > 0.0) {
+            $slot = RateLimitedClientInterface::WINDOW_SECONDS / $this->previousMinuteRequests;
+            $requestTime = $countRequestTime + $slot;
+            if ($requestTime < $this->countMinuteEnd) {
+                return $this->sleepUntil($requestTime, $remaining - 1, $limit, false);
+            }
+        }
+
+        $used = $this->rateLimitState->used ?? $limit - $remaining;
+        $requestTime = $this->nextMinuteRequestTime($countRequestTime, $limit, $used);
+
+        return $this->sleepUntil($requestTime, $remaining - 1, $limit, true);
     }
 }

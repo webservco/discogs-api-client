@@ -39,9 +39,11 @@ final class HeaderRateLimiterTest extends TestCase
     {
         $timeService = new TestTimeService();
         $rateLimiter = $this->createRateLimiter($timeService);
+        $responseFactory = new TestResponseFactory();
+        $response = $responseFactory->createResponse(200);
         for ($index = 0; $index < 100; $index += 1) {
             self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
-            $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(200));
+            $rateLimiter->recordRequest($response);
         }
 
         self::assertEquals(new RateLimitState(null, null, null), $rateLimiter->getRateLimitState());
@@ -56,11 +58,12 @@ final class HeaderRateLimiterTest extends TestCase
         $timeService = new TestTimeService();
         $logger = new RecordingLogger();
         $rateLimiter = $this->createRateLimiter($timeService, $logger);
+        $responseFactory = new TestResponseFactory();
         for ($index = 0; $index < 120; $index += 1) {
             self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
             $timeService->advance(0.5);
             // `used` 0 to 57, and again: Discogs's count drains as the minute goes on.
-            $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(200, self::LIMIT, $index % 58));
+            $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, $index % 58));
         }
 
         self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
@@ -73,103 +76,147 @@ final class HeaderRateLimiterTest extends TestCase
     {
         $timeService = new TestTimeService();
         $rateLimiter = $this->createRateLimiter($timeService);
-        $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(200, $limit, $used));
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, $limit, $used));
 
         self::assertSame($expected, $rateLimiter->waitBeforeRequest());
         self::assertSame($expected, $timeService->now());
     }
 
-    public function testWaitIsLogged(): void
+    public function testSlotUsesTheFirstCountOfTheMinuteAndTheSendTime(): void
     {
-        $logger = new RecordingLogger();
-        $rateLimiter = $this->createRateLimiter(new TestTimeService(), $logger);
-        $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(200, self::LIMIT, 58));
+        $timeService = new TestTimeService(12.0);
+        $rateLimiter = $this->createRateLimiter($timeService);
+        $responseFactory = new TestResponseFactory();
         $rateLimiter->waitBeforeRequest();
+        $timeService->advance(38.0);
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 40));
+        $rateLimiter->waitBeforeRequest();
+        $timeService->advance(0.4);
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
 
-        self::assertSame(
-            [
-                [
-                    'context' => [
-                        'reason' => 'the last response leaves 1 of 60 requests, from this IP',
-                        'seconds' => 1.0,
-                    ],
-                    'level' => LogLevel::DEBUG,
-                    'message' => 'Waiting 1.000 seconds: the last response leaves 1 of 60 requests, from this IP.',
-                ],
-            ],
-            $logger->getRecords(),
-        );
+        self::assertEqualsWithDelta(0.8, $rateLimiter->waitBeforeRequest(), 0.000001);
+        self::assertEqualsWithDelta(51.2, $timeService->now(), 0.000001);
     }
 
-    /**
-     * The slot follows the limit of the last response.
-     */
+    public function testBurstWaitsForTheNextMinuteAndItsSlot(): void
+    {
+        $timeService = new TestTimeService();
+        $logger = new RecordingLogger();
+        $rateLimiter = $this->createRateLimiter($timeService, $logger);
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 0));
+        $timeService->advance(30.0);
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+
+        $this->assertWaitIsLogged($rateLimiter, $logger);
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+        $nextSlot = (120.0 - $timeService->now()) / 58.0;
+        self::assertEqualsWithDelta($nextSlot, $rateLimiter->waitBeforeRequest(), 0.000001);
+    }
+
+    public function testFirstCountLateInTheMinuteGivesNoEstimate(): void
+    {
+        $timeService = new TestTimeService(55.0);
+        $rateLimiter = $this->createRateLimiter($timeService);
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+
+        self::assertEqualsWithDelta(5.5 + 60.0 / 59.0, $rateLimiter->waitBeforeRequest(), 0.000001);
+    }
+
+    public function testSlotThatWouldCrossTheMinuteUsesTheNextMinutesEstimate(): void
+    {
+        $timeService = new TestTimeService();
+        $rateLimiter = $this->createRateLimiter($timeService);
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 30));
+        $timeService->advance(58.5);
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+
+        self::assertEqualsWithDelta(2.0 + 60.0 / 58.0, $rateLimiter->waitBeforeRequest(), 0.000001);
+    }
+
     public function testLimitThatChanges(): void
     {
         $timeService = new TestTimeService();
         $rateLimiter = $this->createRateLimiter($timeService);
-        $testResponseFactory = new TestResponseFactory();
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, self::LIMIT, 58));
-        self::assertSame(1.0, $rateLimiter->waitBeforeRequest());
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, 25, 23));
-        self::assertSame(2.4, $rateLimiter->waitBeforeRequest());
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, 25, 10));
-        self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 24));
+        $timeService->advance(1.0);
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, 25, 23));
 
-        self::assertSame([1.0, 2.4], $timeService->getSleeps());
+        self::assertSame(2.5, $rateLimiter->waitBeforeRequest());
+        self::assertEquals(new RateLimitState(25, 2, 23), $rateLimiter->getRateLimitState());
+
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, 25, 10));
+        self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
     }
 
     public function testResponseWithoutHeadersChangesNothing(): void
     {
-        $rateLimiter = $this->createRateLimiter(new TestTimeService());
-        $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(200, self::LIMIT, 58));
-        $rateLimiter->recordRequest(new TestResponseFactory()->createResponse(503));
+        $timeService = new TestTimeService();
+        $rateLimiter = $this->createRateLimiter($timeService);
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+        $timeService->advance(0.5);
+        $rateLimiter->recordRequest($responseFactory->createResponse(503));
 
         self::assertEquals(new RateLimitState(self::LIMIT, 2, 58), $rateLimiter->getRateLimitState());
-        self::assertSame(1.0, $rateLimiter->waitBeforeRequest());
+        self::assertSame(60.0 / 58.0 - 0.5, $rateLimiter->waitBeforeRequest());
     }
 
-    /**
-     * A request that got no response (eg. a time out) changes nothing: 120 of them after a count that leaves many go
-     * at once; after a count that leaves one, each waits one slot, until a response brings a new count.
-     */
     public function testRequestWithoutResponseChangesNothing(): void
     {
         $timeService = new TestTimeService();
         $rateLimiter = $this->createRateLimiter($timeService);
-        $testResponseFactory = new TestResponseFactory();
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, self::LIMIT, 0));
-        for ($index = 0; $index < 120; $index += 1) {
-            self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
-            $rateLimiter->recordRequest(null);
-        }
-        self::assertEquals(new RateLimitState(self::LIMIT, 60, 0), $rateLimiter->getRateLimitState());
+        $responseFactory = new TestResponseFactory();
+        $rateLimiter->waitBeforeRequest();
+        $rateLimiter->recordRequest($responseFactory->createResponse(200, self::LIMIT, 58));
+        self::assertSame(60.0 / 58.0, $rateLimiter->waitBeforeRequest());
+        $rateLimiter->recordRequest(null);
 
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, self::LIMIT, 58));
-        for ($index = 0; $index < 2; $index += 1) {
-            self::assertSame(1.0, $rateLimiter->waitBeforeRequest());
-            $rateLimiter->recordRequest(null);
-        }
-        $rateLimiter->recordRequest($testResponseFactory->createResponse(200, self::LIMIT, 30));
-
+        self::assertEquals(new RateLimitState(self::LIMIT, 2, 58), $rateLimiter->getRateLimitState());
         self::assertSame(0.0, $rateLimiter->waitBeforeRequest());
-        self::assertSame([1.0, 1.0], $timeService->getSleeps());
+        self::assertSame([60.0 / 58.0], $timeService->getSleeps());
     }
 
-    /**
-     * @return array<string,array{0:int,1:int,2:float}>
-     */
+    /** @return array<string,array{int,int,float}> */
     public static function provideRemainingCounts(): array
     {
         return [
-            'limit 25, leaves 0' => [25, 24, 2.4],
-            'limit 25, leaves 1' => [25, 23, 2.4],
+            'limit 25, leaves 0' => [25, 24, 2.5],
+            'limit 25, leaves 1' => [25, 23, 60.0 / 23.0],
             'limit 25, leaves 2' => [25, 22, 0.0],
             'limit 60, a 429: leaves -1' => [self::LIMIT, 60, 1.0],
-            'limit 60, leaves 0' => [self::LIMIT, 59, 1.0],
-            'limit 60, leaves 1' => [self::LIMIT, 58, 1.0],
+            'limit 60, leaves 0' => [self::LIMIT, 59, 60.0 / 59.0],
+            'limit 60, leaves 1' => [self::LIMIT, 58, 60.0 / 58.0],
             'limit 60, leaves 2' => [self::LIMIT, 57, 0.0],
         ];
+    }
+
+    private function assertWaitIsLogged(HeaderRateLimiter $rateLimiter, RecordingLogger $logger): void
+    {
+        $seconds = $rateLimiter->waitBeforeRequest();
+        $reason = 'the last response leaves 1 of 60 requests, estimated 0.00 from the previous minute, '
+            . 'waiting for the next minute and its slot';
+        self::assertEqualsWithDelta(30.5 + 60.0 / 59.0, $seconds, 0.000001);
+        self::assertSame([
+            [
+                'context' => ['reason' => $reason, 'seconds' => $seconds],
+                'level' => LogLevel::DEBUG,
+                'message' => 'Waiting 31.517 seconds: ' . $reason . '.',
+            ],
+        ], $logger->getRecords());
     }
 
     private function createRateLimiter(TestTimeService $timeService, ?RecordingLogger $logger = null): HeaderRateLimiter

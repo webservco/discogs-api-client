@@ -22,8 +22,18 @@ interface RateLimitedClientInterface extends ClientInterface
     public const int MAX_ATTEMPTS = 10;
 
     /**
+     * A first count within this many seconds of the end of a minute is too late to estimate the previous minute.
+     */
+    public const float MINUTE_ESTIMATE_CUTOFF_SECONDS = 5.0;
+
+    /**
+     * Allow for the difference between the local clock and Discogs's clock when waiting for a minute to end.
+     */
+    public const float MINUTE_MARGIN_SECONDS = 0.5;
+
+    /**
      * This many requests of the limit are left free: when the last response leaves `RESERVE` or fewer, the client waits
-     * one slot before the next request. Discogs's count is the only one: the client keeps no count of its own.
+     * for Discogs's count to free a request.
      */
     public const int RESERVE = 1;
 
@@ -38,23 +48,17 @@ interface RateLimitedClientInterface extends ClientInterface
     public const int TIMEOUT_CODE = 28;
 
     /**
-     * The wait before trying a request again after a 429.
-     */
-    public const float TOO_MANY_REQUESTS_DELAY_SECONDS = 3.0;
-
-    /**
      * The wait after a 429 to the try of this number and later.
      */
     public const int TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY = 6;
 
     /**
-     * The longer wait after a 429, from `TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY` on.
+     * The additional wait after a 429, from `TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY` on.
      */
     public const float TOO_MANY_REQUESTS_LONG_DELAY_SECONDS = 60.0;
 
     /**
-     * Discogs's window: its count is a moving average over this many seconds, which drains gradually. It gives the
-     * slot, `WINDOW_SECONDS / limit`: not the time after which a slot is free again.
+     * The length of a clock minute. The previous minute's requests drain evenly over the current minute.
      */
     public const float WINDOW_SECONDS = 60.0;
 

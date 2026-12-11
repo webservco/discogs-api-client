@@ -11,7 +11,7 @@ namespace WebServCo\Discogs\Api\Client\Contract\Service\Time;
 interface TimeServiceInterface
 {
     /**
-     * Seconds, from a clock that never goes back. Only the difference between two values means something.
+     * Wall-clock time in seconds since the Unix epoch, including the fractional part.
      */
     public function now(): float;
 

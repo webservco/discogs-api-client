@@ -31,44 +31,47 @@ final class RateLimitedClientRetryTest extends TestCase
 {
     private const int TIMEOUT_CODE = 28;
 
-    public function testTooManyRequestsWaitsThreeSeconds(): void
+    public function testTooManyRequestsWithoutHeadersUsesNoFixedDelay(): void
     {
-        $response = new ResponseSampleFactory()->createResponse('rate-limit-1');
-        $fixture = new RateLimitedClientFixture([new TestResponseFactory()->createResponse(429), $response]);
+        $sampleFactory = new ResponseSampleFactory();
+        $testResponseFactory = new TestResponseFactory();
+        $response = $sampleFactory->createResponse('rate-limit-1');
+        $fixture = new RateLimitedClientFixture([$testResponseFactory->createResponse(429), $response]);
 
         self::assertSame($response, $fixture->sendRequest());
-        self::assertSame([3.0], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(2, 1, 1, 3.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertSame([], $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(2, 1, 1, 0.0), $fixture->getRateLimitedClient()->getStatistics());
     }
 
     /**
-     * Tries 2 to 5 after 3 seconds, tries 6 to 10 after 60 seconds. The tenth response is returned.
+     * The extra 60 seconds apply to tries 6 through 10. The tenth response is returned.
      */
     public function testTooManyRequestsWaitsLongerFromTheSixthTry(): void
     {
-        $lastResponse = new TestResponseFactory()->createResponse(429);
+        $testResponseFactory = new TestResponseFactory();
+        $lastResponse = $testResponseFactory->createResponse(429);
         $fixture = new RateLimitedClientFixture([...$this->createResponses(429, 9), $lastResponse]);
 
         self::assertSame($lastResponse, $fixture->sendRequest());
-        self::assertSame([3.0, 3.0, 3.0, 3.0, 60.0, 60.0, 60.0, 60.0, 60.0], $fixture->getTimeService()->getSleeps());
+        self::assertSame([60.0, 60.0, 60.0, 60.0, 60.0], $fixture->getTimeService()->getSleeps());
         self::assertSame(10, $fixture->getHttpClient()->getRequestCount());
-        self::assertEquals(new ClientStatistics(10, 9, 10, 312.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertEquals(new ClientStatistics(10, 9, 10, 300.0), $fixture->getRateLimitedClient()->getStatistics());
     }
 
     /**
-     * The real 429 says that no request remains: after the 3 seconds, the headers make the client wait one slot.
+     * The real 429 says that no request remains. A reply received late in the minute waits for the next one.
      */
-    public function testRealTooManyRequestsAlsoWaitsForTheHeaders(): void
+    public function testRealTooManyRequestsWaitsForTheNextMinute(): void
     {
         $responseSampleFactory = new ResponseSampleFactory();
         $fixture = new RateLimitedClientFixture([
             $responseSampleFactory->createResponse('rate-limit-exceeded'),
             $responseSampleFactory->createResponse('rate-limit-1'),
-        ]);
+        ], startTime: 56.0);
 
         self::assertSame(200, $fixture->sendRequest()->getStatusCode());
-        self::assertSame([3.0, 1.0], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(2, 1, 1, 4.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertSame([5.5], $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(2, 1, 1, 5.5), $fixture->getRateLimitedClient()->getStatistics());
     }
 
     #[DataProvider('provideServerErrors')]

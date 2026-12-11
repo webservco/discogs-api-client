@@ -71,22 +71,17 @@ final class RateLimitedClient implements RateLimitedClientInterface
         return $this->sendAttempt($request, self::MAX_ATTEMPTS);
     }
 
-    private function getTooManyRequestsDelay(int $nextAttempt): float
-    {
-        return $nextAttempt >= self::TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY
-            ? self::TOO_MANY_REQUESTS_LONG_DELAY_SECONDS
-            : self::TOO_MANY_REQUESTS_DELAY_SECONDS;
-    }
-
     /**
-     * Whether the response is one that is tried again. Sleeps after a 429.
+     * Whether the response is one that is tried again, with an additional wait after repeated 429s.
      */
     private function isRetried(ResponseInterface $response, int $attempt): bool
     {
         $statusCode = $response->getStatusCode();
         if ($statusCode === StatusCodeInterface::STATUS_TOO_MANY_REQUESTS) {
             $this->logRetry($attempt, 'status 429');
-            $this->sleep($this->getTooManyRequestsDelay($attempt + 1), 'status 429');
+            if ($attempt + 1 >= self::TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY) {
+                $this->sleep(self::TOO_MANY_REQUESTS_LONG_DELAY_SECONDS, 'status 429');
+            }
 
             return true;
         }

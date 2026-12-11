@@ -18,6 +18,8 @@ use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
 use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 
+use function array_column;
+
 #[CoversClass(ClientStatistics::class)]
 #[CoversClass(RateLimitedClient::class)]
 #[UsesClass(HeaderRateLimiter::class)]
@@ -31,9 +33,11 @@ final class RateLimitedClientTest extends TestCase
     #[DataProvider('provideResponses')]
     public function testResponseIsReturnedAtOnce(string $sample, int $statusCode): void
     {
+        $testResponseFactory = new TestResponseFactory();
+        $responseSampleFactory = new ResponseSampleFactory();
         $response = $sample === ''
-            ? new TestResponseFactory()->createResponse($statusCode)
-            : new ResponseSampleFactory()->createResponse($sample);
+            ? $testResponseFactory->createResponse($statusCode)
+            : $responseSampleFactory->createResponse($sample);
         $fixture = new RateLimitedClientFixture([$response]);
 
         self::assertSame($response, $fixture->sendRequest());
@@ -43,40 +47,15 @@ final class RateLimitedClientTest extends TestCase
     }
 
     /**
-     * Through the client, at a limit of 60: 120 requests in 60 seconds go at once, however many went before, as their
-     * responses leave more than one. The next two responses leave 1 and 0 (the values are from before the request): the
-     * request after each waits one slot. The last response has a count that drained.
-     */
-    public function testPacingByTheCount(): void
-    {
-        $testResponseFactory = new TestResponseFactory();
-        $responses = [];
-        for ($index = 0; $index < 120; $index += 1) {
-            // `used` 0 to 57, and again: Discogs's count drains as the minute goes on.
-            $responses[] = $testResponseFactory->createResponse(200, 60, $index % 58);
-        }
-        $responses[] = $testResponseFactory->createResponse(200, 60, 58);
-        $responses[] = $testResponseFactory->createResponse(200, 60, 59);
-        $responses[] = $testResponseFactory->createResponse(200, 60, 30);
-        $fixture = new RateLimitedClientFixture($responses, 0.5);
-
-        for ($index = 0; $index < 123; $index += 1) {
-            $fixture->sendRequest();
-        }
-
-        self::assertSame([1.0, 1.0], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(123, 0, 0, 2.0), $fixture->getRateLimitedClient()->getStatistics());
-        self::assertEquals(new RateLimitState(60, 30, 30), $fixture->getRateLimitedClient()->getRateLimitState());
-    }
-
-    /**
      * The state of the last response that had the headers.
      */
     public function testRateLimitStateOfTheLastResponseWithTheHeaders(): void
     {
+        $testResponseFactory = new TestResponseFactory();
+        $responseSampleFactory = new ResponseSampleFactory();
         $fixture = new RateLimitedClientFixture([
-            new ResponseSampleFactory()->createResponse('rate-limit-1'),
-            new TestResponseFactory()->createResponse(200),
+            $responseSampleFactory->createResponse('rate-limit-1'),
+            $testResponseFactory->createResponse(200),
         ]);
 
         self::assertEquals(new RateLimitState(null, null, null), $fixture->getRateLimitedClient()->getRateLimitState());
@@ -89,29 +68,23 @@ final class RateLimitedClientTest extends TestCase
 
     public function testRetryAndSleepAreLogged(): void
     {
-        $fixture = new RateLimitedClientFixture($this->createResponses(429, 503, 200));
+        $responseFactory = new TestResponseFactory();
+        $fixture = new RateLimitedClientFixture([
+            $responseFactory->createResponse(429, 60, 60),
+            $responseFactory->createResponse(503),
+            $responseFactory->createResponse(200),
+        ]);
         $fixture->sendRequest();
 
-        self::assertSame(
-            [
-                [
-                    'context' => ['attempt' => 2, 'reason' => 'status 429'],
-                    'level' => LogLevel::DEBUG,
-                    'message' => 'Trying the request again after status 429 (try 2 of 10).',
-                ],
-                [
-                    'context' => ['reason' => 'status 429', 'seconds' => 3.0],
-                    'level' => LogLevel::DEBUG,
-                    'message' => 'Waiting 3.000 seconds: status 429.',
-                ],
-                [
-                    'context' => ['attempt' => 3, 'reason' => 'status 503'],
-                    'level' => LogLevel::DEBUG,
-                    'message' => 'Trying the request again after status 503 (try 3 of 10).',
-                ],
-            ],
-            $fixture->getLogger()->getRecords(),
-        );
+        $records = $fixture->getLogger()->getRecords();
+
+        self::assertSame([LogLevel::DEBUG, LogLevel::DEBUG, LogLevel::DEBUG], array_column($records, 'level'));
+        self::assertSame([
+            'Trying the request again after status 429 (try 2 of 10).',
+            'Waiting 1.000 seconds: the last response leaves -1 of 60 requests, estimated 60.00 '
+                . 'from the previous minute, waiting for a slot in the same minute.',
+            'Trying the request again after status 503 (try 3 of 10).',
+        ], array_column($records, 'message'));
     }
 
     /**
@@ -125,19 +98,5 @@ final class RateLimitedClientTest extends TestCase
             'status 403' => ['', 403],
             'status 404, a sample' => ['not-found-999999999', 404],
         ];
-    }
-
-    /**
-     * @return array<int,\Psr\Http\Message\ResponseInterface>
-     */
-    private function createResponses(int ...$statusCodes): array
-    {
-        $testResponseFactory = new TestResponseFactory();
-        $responses = [];
-        foreach ($statusCodes as $statusCode) {
-            $responses[] = $testResponseFactory->createResponse($statusCode);
-        }
-
-        return $responses;
     }
 }

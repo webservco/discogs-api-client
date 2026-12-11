@@ -28,9 +28,9 @@ final readonly class RateLimitedClientFixture
      * @param array<int,\Psr\Http\Client\ClientExceptionInterface|\Psr\Http\Message\ResponseInterface> $queue
      * @param float $secondsPerRequest the time each response takes
      */
-    public function __construct(array $queue, float $secondsPerRequest = 0.0)
+    public function __construct(array $queue, float $secondsPerRequest = 0.0, float $startTime = 0.0)
     {
-        $this->timeService = new TestTimeService();
+        $this->timeService = new TestTimeService($startTime);
         $this->logger = new RecordingLogger();
         $this->httpClient = new QueueHttpClient($queue, $this->timeService, $secondsPerRequest);
         $this->rateLimitedClient = new RateLimitedClient(
@@ -63,8 +63,10 @@ final readonly class RateLimitedClientFixture
 
     public function sendRequest(): ResponseInterface
     {
+        $requestFactory = new RequestFactory();
+
         return $this->rateLimitedClient->sendRequest(
-            new RequestFactory()->createRequest('GET', 'https://api.discogs.com/releases/249504'),
+            $requestFactory->createRequest('GET', 'https://api.discogs.com/releases/249504'),
         );
     }
 }

@@ -12,12 +12,14 @@ use WebServCo\Discogs\Api\Client\Contract\Service\Time\TimeServiceInterface;
  */
 final class TestTimeService implements TimeServiceInterface
 {
-    private float $now = 0.0;
-
     /**
      * @var array<int,float>
      */
     private array $sleeps = [];
+
+    public function __construct(private float $now = 0.0)
+    {
+    }
 
     public function advance(float $seconds): void
     {
