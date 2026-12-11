@@ -50,7 +50,7 @@ $releaseEndpointService = new ReleaseEndpointService(
 $response = $releaseEndpointService->getMarketplaceStatistics(249504, Currency::EUR);
 ```
 
-Create one rate-limited client for the whole program, and send every request to Discogs through it: the client keeps the times of its own requests, so a second client would not know of them.
+Create one rate-limited client for the whole program, and send every request to Discogs through it: a new client knows no count until its first response, and sends at once until then.
 
 ### Typed results
 
@@ -113,7 +113,7 @@ $request = $userRequestFactory->createGetRequest(new UrlFactory($clientSettings)
 | `Contract\Service\Reader\ReleaseCommunityReaderInterface` | `Service\Reader\ReleaseCommunityReader` | `Model\DataTransfer\Result\ReleaseCommunity`: have, want, and the count and the average of the ratings. |
 | `Contract\Service\Time\TimeServiceInterface` | `Service\Time\TimeService` | The clock and the sleep of the client. A test gives one of its own. |
 
-Namespaces are relative to `WebServCo\Discogs\Api\Client\`. Without a contract: the settings factories (`Factory\Client\`), `Factory\Request\OAuthRequestFactoryFactory`, `Service\RateLimit\SlidingWindowRateLimiter`, `Factory\RateLimit\RateLimitStateFactory` and `Service\Reader\ValueReader`, which the readers use.
+Namespaces are relative to `WebServCo\Discogs\Api\Client\`. Without a contract: the settings factories (`Factory\Client\`), `Factory\Request\OAuthRequestFactoryFactory`, `Service\RateLimit\HeaderRateLimiter`, `Factory\RateLimit\RateLimitStateFactory` and `Service\Reader\ValueReader`, which the readers use.
 
 ---
 
@@ -143,10 +143,9 @@ DISCOGS_API_AUTHORIZATION_OAUTH_TOKEN_SECRET = 'secret'
 
 From real responses: the samples in `tests/Unit/Assets/Responses/`, and checks of 2026-11-16 that have no sample (marked so). Where they differ from the documentation, they win.
 
-- **The limit.** 60 requests a minute with credentials, 25 without. Discogs counts every request from one IP together, whatever the application or token: another program on the same server shares the count. A slot is free again 60 seconds after its request.
+- **The limit.** 60 requests a minute with credentials, 25 without. Discogs counts every request from one IP together, whatever the application or token: another program on the same server shares the count. The count is a moving average over 60 seconds, as the documentation says, and it drains gradually. Measured on 2026-12-11, in a run of 130 requests (no sample): the 59th request, sent 23 seconds after the first, found `-Used` at 53, and the 60th, 37 seconds later, at 39. At the limit Discogs let through 34 requests in 37 seconds, about 55 a minute, and counted up to 22 requests more than the run had sent in the last 60 seconds: a burst stays in the count longer than 60 seconds.
 - **The headers.** `X-Discogs-Ratelimit`, `-Remaining` and `-Used` give the values from before the request they answer. A 429 has a body of one newline, and no `Retry-After`.
-- **The window.** The client keeps the times of its requests of the last 60 seconds. When it holds the limit minus one, it sleeps until the oldest is 60.25 seconds old. The limit is the one of the last response that had the header; before the first, nothing waits. So a long run sends 59 requests a minute.
-- **Other programs.** When the window did not wait, and the last response leaves one request or none (its `-Remaining` minus one, as the value is from before it), the client sleeps one slot: 60 seconds divided by the limit.
+- **Pacing.** The client goes by Discogs's count only: the headers of the last response that had them. Only that count sees the requests of every program on the IP, so the client keeps no count of its own. While the last response leaves more than one request (its `-Remaining` minus one, as the value is from before it), the next request goes at once. When it leaves one or none, the client sleeps one slot, 60 seconds divided by the limit, and sends: the response brings the new count. Before the first response with the headers nothing waits, and a response without them, or a request without a response, changes nothing. So from a quiet start about 59 requests go at once, and at the limit the run follows the count, about 55 a minute in the run above. Programs that send at the limit at the same moment can read the same count and get a 429: it is tried again (below), and `getStatistics()` counts the 429 answers.
 - **Tries again.** A 429 after 3 seconds, from the sixth try after 60 seconds. A 500, 502, 503 or 504, and a client exception with the code 28 (a cURL time out), at once. 10 tries at most; then the last response is returned, or the last exception thrown. Any other response is returned as it is. The numbers are the constants of `RateLimitedClientInterface`.
 - **Logs.** Every sleep and every try again is logged at the level `debug`.
 - **`webservco/http-client`.** Keep its debug mode off: in that mode it logs every request with its headers, the `Authorization` header too.

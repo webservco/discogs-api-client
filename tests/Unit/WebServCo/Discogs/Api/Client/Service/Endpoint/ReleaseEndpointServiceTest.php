@@ -18,7 +18,7 @@ use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Model\Enum\Currency;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
 use WebServCo\Discogs\Api\Client\Service\Endpoint\ReleaseEndpointService;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 use WebServCo\DiscogsAuthentication\Model\DataTransfer\PersonalSettings;
 use WebServCo\DiscogsAuthentication\Service\Authorization\PersonalService;
 use WebServCo\Http\Factory\Message\Request\RequestFactory;
@@ -28,10 +28,10 @@ use WebServCo\Http\Factory\Message\Request\RequestFactory;
 #[UsesClass(AuthenticatedRequestFactory::class)]
 #[UsesClass(ClientSettings::class)]
 #[UsesClass(Currency::class)]
+#[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitedClient::class)]
 #[UsesClass(RateLimitStateFactory::class)]
-#[UsesClass(SlidingWindowRateLimiter::class)]
 #[UsesClass(UrlFactory::class)]
 final class ReleaseEndpointServiceTest extends TestCase
 {

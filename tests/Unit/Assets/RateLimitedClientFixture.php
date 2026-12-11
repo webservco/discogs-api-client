@@ -7,7 +7,7 @@ namespace Tests\Unit\Assets;
 use Psr\Http\Message\ResponseInterface;
 use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 use WebServCo\Http\Factory\Message\Request\RequestFactory;
 
 /**
@@ -36,7 +36,7 @@ final readonly class RateLimitedClientFixture
         $this->rateLimitedClient = new RateLimitedClient(
             $this->httpClient,
             $this->logger,
-            new SlidingWindowRateLimiter($this->logger, new RateLimitStateFactory(), $this->timeService),
+            new HeaderRateLimiter($this->logger, new RateLimitStateFactory(), $this->timeService),
             $this->timeService,
         );
     }

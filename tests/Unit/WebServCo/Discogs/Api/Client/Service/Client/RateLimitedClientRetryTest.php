@@ -16,7 +16,7 @@ use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 
 /**
  * A 429 is tried again after 3 seconds, and from the sixth try after 60 seconds. A 500, 502, 503, 504 and a time out
@@ -24,9 +24,9 @@ use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
  */
 #[CoversClass(ClientStatistics::class)]
 #[CoversClass(RateLimitedClient::class)]
+#[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitStateFactory::class)]
-#[UsesClass(SlidingWindowRateLimiter::class)]
 final class RateLimitedClientRetryTest extends TestCase
 {
     private const int TIMEOUT_CODE = 28;

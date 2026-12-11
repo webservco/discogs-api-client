@@ -15,7 +15,7 @@ use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 use WebServCo\Discogs\Api\Client\Service\Time\TimeService;
 use WebServCo\Http\Factory\Message\Request\RequestFactory;
 
@@ -24,10 +24,10 @@ use WebServCo\Http\Factory\Message\Request\RequestFactory;
  */
 #[CoversClass(RateLimitedClientFactory::class)]
 #[UsesClass(ClientStatistics::class)]
+#[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitedClient::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitStateFactory::class)]
-#[UsesClass(SlidingWindowRateLimiter::class)]
 #[UsesClass(TimeService::class)]
 final class RateLimitedClientFactoryTest extends TestCase
 {

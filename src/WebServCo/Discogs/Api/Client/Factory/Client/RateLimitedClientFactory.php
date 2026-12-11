@@ -9,12 +9,12 @@ use Psr\Log\LoggerInterface;
 use WebServCo\Discogs\Api\Client\Contract\Service\Client\RateLimitedClientInterface;
 use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 use WebServCo\Discogs\Api\Client\Service\Time\TimeService;
 
 /**
- * One client for all requests of a program: the window is kept by the client, so a second client would not know of
- * the requests of the first.
+ * One client for all requests of a program: a new client knows no count until its first response, and sends at once
+ * until then.
  */
 final readonly class RateLimitedClientFactory
 {
@@ -29,7 +29,7 @@ final readonly class RateLimitedClientFactory
         return new RateLimitedClient(
             $this->httpClient,
             $this->logger,
-            new SlidingWindowRateLimiter($this->logger, new RateLimitStateFactory(), $timeService),
+            new HeaderRateLimiter($this->logger, new RateLimitStateFactory(), $timeService),
             $timeService,
         );
     }

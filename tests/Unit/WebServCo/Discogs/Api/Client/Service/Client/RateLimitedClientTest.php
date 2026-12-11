@@ -16,13 +16,13 @@ use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
-use WebServCo\Discogs\Api\Client\Service\RateLimit\SlidingWindowRateLimiter;
+use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 
 #[CoversClass(ClientStatistics::class)]
 #[CoversClass(RateLimitedClient::class)]
+#[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitStateFactory::class)]
-#[UsesClass(SlidingWindowRateLimiter::class)]
 final class RateLimitedClientTest extends TestCase
 {
     /**
@@ -43,24 +43,30 @@ final class RateLimitedClientTest extends TestCase
     }
 
     /**
-     * Through the client: 59 requests at once, and the 60th after the window, at the limit of the first response.
+     * Through the client, at a limit of 60: 120 requests in 60 seconds go at once, however many went before, as their
+     * responses leave more than one. The next two responses leave 1 and 0 (the values are from before the request): the
+     * request after each waits one slot. The last response has a count that drained.
      */
-    public function testWindowAtALimitOf60(): void
+    public function testPacingByTheCount(): void
     {
         $testResponseFactory = new TestResponseFactory();
         $responses = [];
-        for ($used = 0; $used < 60; $used += 1) {
-            $responses[] = $testResponseFactory->createResponse(200, 60, $used);
+        for ($index = 0; $index < 120; $index += 1) {
+            // `used` 0 to 57, and again: Discogs's count drains as the minute goes on.
+            $responses[] = $testResponseFactory->createResponse(200, 60, $index % 58);
         }
+        $responses[] = $testResponseFactory->createResponse(200, 60, 58);
+        $responses[] = $testResponseFactory->createResponse(200, 60, 59);
+        $responses[] = $testResponseFactory->createResponse(200, 60, 30);
         $fixture = new RateLimitedClientFixture($responses, 0.5);
 
-        for ($index = 0; $index < 60; $index += 1) {
+        for ($index = 0; $index < 123; $index += 1) {
             $fixture->sendRequest();
         }
 
-        self::assertSame([31.25], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(60, 0, 0, 31.25), $fixture->getRateLimitedClient()->getStatistics());
-        self::assertEquals(new RateLimitState(60, 1, 59), $fixture->getRateLimitedClient()->getRateLimitState());
+        self::assertSame([1.0, 1.0], $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(123, 0, 0, 2.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertEquals(new RateLimitState(60, 30, 30), $fixture->getRateLimitedClient()->getRateLimitState());
     }
 
     /**

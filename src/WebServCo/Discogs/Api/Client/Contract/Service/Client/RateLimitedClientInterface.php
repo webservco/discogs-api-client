@@ -22,13 +22,8 @@ interface RateLimitedClientInterface extends ClientInterface
     public const int MAX_ATTEMPTS = 10;
 
     /**
-     * The wait of the window ends this long after the oldest request is `WINDOW_SECONDS` old.
-     */
-    public const float MARGIN_SECONDS = 0.25;
-
-    /**
-     * This many requests of the limit are left free: the window waits when `limit - RESERVE` requests are in it, and
-     * the headers make the client wait when `RESERVE` or fewer remain.
+     * This many requests of the limit are left free: when the last response leaves `RESERVE` or fewer, the client waits
+     * one slot before the next request. Discogs's count is the only one: the client keeps no count of its own.
      */
     public const int RESERVE = 1;
 
@@ -58,7 +53,8 @@ interface RateLimitedClientInterface extends ClientInterface
     public const float TOO_MANY_REQUESTS_LONG_DELAY_SECONDS = 60.0;
 
     /**
-     * Discogs frees a slot of the rate limit this long after its request.
+     * Discogs's window: its count is a moving average over this many seconds, which drains gradually. It gives the
+     * slot, `WINDOW_SECONDS / limit`: not the time after which a slot is free again.
      */
     public const float WINDOW_SECONDS = 60.0;
 

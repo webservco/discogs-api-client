@@ -12,7 +12,7 @@ interface RateLimiterInterface
     public function getRateLimitState(): RateLimitState;
 
     /**
-     * Keeps the time of a request that was sent, and the rate limit headers of its response.
+     * Called after each request that was sent: keeps the rate limit headers of its response.
      *
      * @param ?\Psr\Http\Message\ResponseInterface $response null when the request got no response (a client exception)
      */
