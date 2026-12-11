@@ -1,0 +1,15 @@
+HTTP/2 200 
+date: Fri, 11 Dec 2026 11:50:43 GMT
+content-type: application/json
+content-encoding: br
+strict-transport-security: max-age=15552000
+vary: Accept-Encoding
+vary: Origin
+x-discogs-ratelimit: 60
+x-discogs-ratelimit-remaining: 54
+x-discogs-ratelimit-used: 6
+cf-cache-status: DYNAMIC
+server: cloudflare
+cf-ray: a68445f70915684c-BUD
+alt-svc: h3=":443"; ma=86400
+

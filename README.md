@@ -2,7 +2,7 @@
 
 A PHP component/library. Please see [webservco/sandbox](https://webservco.github.io/sandbox/) for an example project using these types of components.
 
-Sends requests to the Discogs API: the request headers with the Authorization header of `webservco/discogs-authentication`, the URLs, and a PSR-18 client that keeps to the rate limit and tries a request again after a failure.
+Discogs API client: rate-limited requests with retries, and typed release and marketplace results.
 
 - Requires: a [PSR-18](https://www.php-fig.org/psr/psr-18/) HTTP client, a [PSR-17](https://www.php-fig.org/psr/psr-17/) request factory and a [PSR-3](https://www.php-fig.org/psr/psr-3/) logger. For the settings factories, the configuration getter of `webservco/configuration`.
 - Related: `webservco/discogs-authentication` (the Authorization header, and the login), `webservco/http-client` (a PSR-18 client), `webservco/http` (a PSR-17 factory)
@@ -52,6 +52,35 @@ $response = $releaseEndpointService->getMarketplaceStatistics(249504, Currency::
 
 Create one rate-limited client for the whole program, and send every request to Discogs through it: the client keeps the times of its own requests, so a second client would not know of them.
 
+### Typed results
+
+```php
+use WebServCo\Discogs\Api\Client\Service\Reader\JsonResponseDecoder;
+use WebServCo\Discogs\Api\Client\Service\Reader\MarketplaceStatisticsReader;
+use WebServCo\Discogs\Api\Client\Service\Reader\ReleaseCommunityReader;
+
+// \WebServCo\Discogs\Api\Client\Contract\Service\Reader\JsonResponseDecoderInterface
+$jsonResponseDecoder = new JsonResponseDecoder();
+
+// The body as an array. Another status than 200 is an \WebServCo\Discogs\Api\Client\Exception\ApiResponseException,
+// with the status as its code: check the status first where a 404 is not an error.
+$statistics = $jsonResponseDecoder->decode($response);
+// \WebServCo\Discogs\Api\Client\Model\DataTransfer\Result\MarketplaceStatistics
+$marketplaceStatistics = new MarketplaceStatisticsReader()->read($statistics);
+// 30, 2.38, 'EUR', false. With nothing for sale: 0, and no price.
+$marketplaceStatistics->numForSale;
+$marketplaceStatistics->lowestPrice?->value;
+$marketplaceStatistics->lowestPrice?->currency;
+$marketplaceStatistics->blockedFromSale;
+
+// \WebServCo\Discogs\Api\Client\Model\DataTransfer\Result\ReleaseCommunity: have, want, ratingCount, ratingAverage.
+$releaseCommunity = new ReleaseCommunityReader()->read(
+    $jsonResponseDecoder->decode($releaseEndpointService->getRelease(249504)),
+);
+```
+
+The readers take the decoded body, so a program that reads more of a response decodes it once. A value that is missing, or of another type, is an `ApiResponseException` that names its key (`The response has no valid "community/have".`).
+
 ### On behalf of a user
 
 ```php
@@ -79,9 +108,12 @@ $request = $userRequestFactory->createGetRequest(new UrlFactory($clientSettings)
 | `Contract\Factory\UrlFactoryInterface` | `Factory\Url\UrlFactory` | The URLs of a release, of a user, and of the marketplace statistics of a release. |
 | `Contract\Service\Client\RateLimitedClientInterface` | `Service\Client\RateLimitedClient` | A PSR-18 client that waits as the rate limit asks and tries again; its counts, and the last rate limit headers. Created by `Factory\Client\RateLimitedClientFactory`. |
 | `Contract\Service\Endpoint\ReleaseEndpointServiceInterface` | `Service\Endpoint\ReleaseEndpointService` | A release, and the marketplace statistics of a release. |
+| `Contract\Service\Reader\JsonResponseDecoderInterface` | `Service\Reader\JsonResponseDecoder` | The body of a response with the status 200, as an array. Another status, or a body that is not a JSON object, is an `Exception\ApiResponseException`: its code is the status (0 for a body that cannot be read), and its message has the `message` of the body when there is one. |
+| `Contract\Service\Reader\MarketplaceStatisticsReaderInterface` | `Service\Reader\MarketplaceStatisticsReader` | `Model\DataTransfer\Result\MarketplaceStatistics`: the number for sale, the lowest price (`Price`: its value and currency) and whether the release is blocked from sale. |
+| `Contract\Service\Reader\ReleaseCommunityReaderInterface` | `Service\Reader\ReleaseCommunityReader` | `Model\DataTransfer\Result\ReleaseCommunity`: have, want, and the count and the average of the ratings. |
 | `Contract\Service\Time\TimeServiceInterface` | `Service\Time\TimeService` | The clock and the sleep of the client. A test gives one of its own. |
 
-Namespaces are relative to `WebServCo\Discogs\Api\Client\`. Without a contract: the settings factories (`Factory\Client\`), `Factory\Request\OAuthRequestFactoryFactory`, `Service\RateLimit\SlidingWindowRateLimiter` and `Factory\RateLimit\RateLimitStateFactory`.
+Namespaces are relative to `WebServCo\Discogs\Api\Client\`. Without a contract: the settings factories (`Factory\Client\`), `Factory\Request\OAuthRequestFactoryFactory`, `Service\RateLimit\SlidingWindowRateLimiter`, `Factory\RateLimit\RateLimitStateFactory` and `Service\Reader\ValueReader`, which the readers use.
 
 ---
 
@@ -109,7 +141,7 @@ DISCOGS_API_AUTHORIZATION_OAUTH_TOKEN_SECRET = 'secret'
 
 ## Notes
 
-From real responses (`tests/Unit/Assets/Responses/`).
+From real responses: the samples in `tests/Unit/Assets/Responses/`, and checks of 2026-11-16 that have no sample (marked so). Where they differ from the documentation, they win.
 
 - **The limit.** 60 requests a minute with credentials, 25 without. Discogs counts every request from one IP together, whatever the application or token: another program on the same server shares the count. A slot is free again 60 seconds after its request.
 - **The headers.** `X-Discogs-Ratelimit`, `-Remaining` and `-Used` give the values from before the request they answer. A 429 has a body of one newline, and no `Retry-After`.
@@ -118,6 +150,11 @@ From real responses (`tests/Unit/Assets/Responses/`).
 - **Tries again.** A 429 after 3 seconds, from the sixth try after 60 seconds. A 500, 502, 503 or 504, and a client exception with the code 28 (a cURL time out), at once. 10 tries at most; then the last response is returned, or the last exception thrown. Any other response is returned as it is. The numbers are the constants of `RateLimitedClientInterface`.
 - **Logs.** Every sleep and every try again is logged at the level `debug`.
 - **`webservco/http-client`.** Keep its debug mode off: in that mode it logs every request with its headers, the `Authorization` header too.
+- **Marketplace statistics.** `{"num_for_sale": 30, "lowest_price": {"value": 2.38, "currency": "EUR"}, "blocked_from_sale": false}`. With nothing for sale `num_for_sale` is 0, not null as the documentation says, and `lowest_price` is null. A draft answers the same as a release with nothing for sale. An id that does not exist is a 404, `{"message": "Release not found."}`: not the message of the release endpoint (`That release does not exist or may have been deleted.`). These responses have the rate limit headers, and count against the limit.
+- **The currency.** `curr_abbr` sets the currency of the marketplace statistics. Without it the price is in the buyer currency of the account, with a personal access token (`marketplace-stats-2144318`), and in USD without credentials (2026-11-16, no sample).
+- **The price of a release.** `GET /releases/{id}` has `num_for_sale` and a bare `lowest_price`: a number without its currency. `curr_abbr` changes nothing there, against the documentation: the responses with and without it are the same, byte for byte (`release-2144318`, `release-eur-2144318`). With a personal access token the price is in the currency of the account: 2.38, as in the EUR statistics of the same minute. Without credentials, and with the key and secret of an application, it is in USD (2026-11-16, no sample). So read prices from the marketplace statistics, with `curr_abbr`.
+- **The community numbers.** `community.have`, `community.want` and `community.rating` (`count`, `average`) are on every release, a draft too. With no rating, `count` is 0 and `average` 0.0. `GET /releases/{id}/stats` has none of them, against the documentation, which shows `num_have` and `num_want`: it answers `{"is_offensive": false}` (2026-11-16, no sample).
+- **Price suggestions.** `GET /marketplace/price_suggestions/{id}` answers 401 without credentials, and 404 with the key and secret of an application, `You must fill out your seller settings first.`; the documentation gives no status for these (2026-11-16, no sample). This component has no method for them.
 
 ---
 

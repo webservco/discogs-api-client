@@ -73,6 +73,8 @@ final class RateLimitStateFactoryTest extends TestCase
     public static function provideSamples(): array
     {
         return [
+            'marketplace statistics, status 200' => ['marketplace-stats-eur-2144318', 60, 60, 0],
+            'marketplace statistics, status 404' => ['marketplace-stats-eur-not-found-999999999', 60, 57, 3],
             'status 200' => ['rate-limit-1', 60, 45, 15],
             'status 404' => ['not-found-999999999', 60, 46, 14],
             'status 429' => ['rate-limit-exceeded', 60, 0, 60],

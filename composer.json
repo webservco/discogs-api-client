@@ -20,7 +20,7 @@
             "dealerdirect/phpcodesniffer-composer-installer": true
         }
     },
-    "description" : "A PHP component/library. Sends requests to the Discogs API: the request headers with the Authorization header of webservco/discogs-authentication, the URLs, and a PSR-18 client that keeps to the rate limit and tries a request again after a failure.",
+    "description" : "A PHP component/library. Discogs API client: rate-limited requests with retries, and typed release and marketplace results.",
     "homepage" : "https://webserv.co",
     "keywords" : [
         "component",

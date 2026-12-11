@@ -1,0 +1,24 @@
+HTTP/2 200 
+date: Fri, 11 Dec 2026 11:50:29 GMT
+content-type: application/json
+access-control-allow-headers: Content-Type, authorization, User-Agent, Private-Auth-Secret, Discogs-UID
+access-control-allow-methods: HEAD,OPTIONS,GET,OPTIONS
+access-control-allow-origin: *
+access-control-expose-headers: Location
+cache-control: public, must-revalidate
+content-encoding: gzip
+content-language: en
+strict-transport-security: max-age=15552000
+vary: Accept-Encoding
+x-content-type-options: nosniff
+x-discogs-media-type: discogs.v2
+x-discogs-ratelimit: 60
+x-discogs-ratelimit-remaining: 59
+x-discogs-ratelimit-used: 1
+x-frame-options: SAMEORIGIN
+x-xss-protection: 1; mode=block
+cf-cache-status: DYNAMIC
+server: cloudflare
+cf-ray: a684459fcae7733f-BUD
+alt-svc: h3=":443"; ma=86400
+
