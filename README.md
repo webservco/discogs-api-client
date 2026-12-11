@@ -152,7 +152,7 @@ Discogs allows 60 requests per minute with credentials and 25 without. The count
 
 This minute's requests count in full. Discogs also counts a fraction of the previous minute's requests, in proportion to how much time is left in the current one. A burst starts to drain when the minute ends.
 
-The `X-Discogs-Ratelimit`, `X-Discogs-Ratelimit-Remaining` and `X-Discogs-Ratelimit-Used` headers show the count before the request that produced them. A 429 counts too. Its body contains a single newline and the response has no `Retry-After` header.
+The `X-Discogs-Ratelimit`, `X-Discogs-Ratelimit-Remaining` and `X-Discogs-Ratelimit-Used` headers show the count before the request that produced them. A 429 counts too. The recorded 429 response contains a single newline and omits `Retry-After`.
 
 Both dry runs took place on 2026-12-11. The fixtures have the send times and counts. [Recorded dry runs](tests/Unit/Assets/Counts/)
 
@@ -165,11 +165,11 @@ Both dry runs took place on 2026-12-11. The fixtures have the send times and cou
 
 Subtract one from `X-Discogs-Ratelimit-Remaining` to include the request you just sent. The client waits for a slot once there is one request left or fewer.
 
-The client uses the first count of the minute to estimate how many requests went out the minute before. It skips the estimate in the final five seconds. A slot is the time it takes for one request to drop out of the count. If the slot fits in the same minute, the wait starts at the last send time. When the wait crosses a minute boundary, or the client has no estimate, it waits until half a second into the next minute plus one slot at the estimated rate for that minute. Keep the machine clock accurate to about half a second.
+A fresh client uses the reported headroom. Once it reaches the reserve, it waits for the next clock minute because its first count can include traffic already sent in the current minute. After crossing a minute boundary, the client uses the first count of the new minute to estimate how many requests went out the minute before. It skips the estimate in the final five seconds. A slot is the time for one request to drop out of the count. If the slot fits in the same minute, the wait starts at the last send time. Otherwise the client waits until half a second into the next minute plus one slot. Keep the machine clock accurate to about half a second.
 
 The last count and its send time stay in use when a response comes back without rate-limit headers or when the request gets no response. Two programs on the same IP can act on the same count and still hit a 429, which the client records in `getStatistics()`.
 
-Retries after a 429 follow the pacing rule, with an extra 60-second wait from the sixth attempt onward. The client retries HTTP 500, 502, 503 and 504 responses and cURL timeouts (client exception code 28), also subject to pacing. Other responses come back as received. The client returns the final response or throws the final exception when it reaches the 10-attempt limit in `RateLimitedClientInterface`.
+After a 429 the client honors `Retry-After` as a minimum delay. Without that header it waits for the next minute and enough time for quota to drain, or at least one full minute when the quota is unknown. The sixth attempt and later wait at least 60 seconds. The client also applies the delay before starting a new request after returning a final 429. The client retries HTTP 500, 502, 503 and 504 responses and cURL timeouts (client exception code 28), also subject to pacing. Other responses come back as received. The client returns the final response or throws the final exception when it reaches the 10-attempt limit in `RateLimitedClientInterface`.
 
 Every wait and retry goes to the `debug` log. Keep debug mode off in `webservco/http-client`, since it logs the full request headers, including `Authorization`.
 

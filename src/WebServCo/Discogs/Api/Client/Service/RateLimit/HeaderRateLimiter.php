@@ -28,7 +28,7 @@ final class HeaderRateLimiter implements RateLimiterInterface
 
     private ?float $countRequestTime = null;
 
-    private float $previousMinuteRequests = 0.0;
+    private ?float $previousMinuteRequests = null;
 
     private RateLimitState $rateLimitState;
 
@@ -64,7 +64,8 @@ final class HeaderRateLimiter implements RateLimiterInterface
         $requestTime = $this->requestTime ?? $this->timeService->now();
         $window = RateLimitedClientInterface::WINDOW_SECONDS;
         $minuteEnd = (floor($requestTime / $window) + 1.0) * $window;
-        if ($this->countRequestTime === null || $this->countMinuteEnd !== $minuteEnd) {
+        // The first sample can include requests already sent in this minute by another client.
+        if ($this->countRequestTime !== null && $this->countMinuteEnd !== $minuteEnd) {
             $this->previousMinuteRequests = $this->estimatePreviousMinuteRequests($state, $minuteEnd - $requestTime);
         }
 
@@ -101,7 +102,8 @@ final class HeaderRateLimiter implements RateLimiterInterface
         $window = RateLimitedClientInterface::WINDOW_SECONDS;
         $previousWeight = ($this->countMinuteEnd - $countRequestTime) / $window;
         // The headers are from before the request that produced them, so include that request.
-        $endCount = (float) ($used + 1) - $this->previousMinuteRequests * $previousWeight;
+        // Without an estimate, use the whole count as an upper bound on this minute's traffic.
+        $endCount = (float) ($used + 1) - ($this->previousMinuteRequests ?? 0.0) * $previousWeight;
         $nextPreviousRequests = min((float) $limit, round($endCount));
         $nextSlot = $nextPreviousRequests > 0.0
             ? $window / $nextPreviousRequests
@@ -117,11 +119,14 @@ final class HeaderRateLimiter implements RateLimiterInterface
             return 0.0;
         }
 
+        $estimate = $this->previousMinuteRequests === null
+            ? 'previous minute count unknown'
+            : sprintf('estimated %.2f from the previous minute', $this->previousMinuteRequests);
         $reason = sprintf(
-            'the last response leaves %d of %d requests, estimated %.2f from the previous minute, %s',
+            'the last response leaves %d of %d requests, %s, %s',
             $remaining,
             $limit,
-            $this->previousMinuteRequests,
+            $estimate,
             $crossesMinute ? 'waiting for the next minute and its slot' : 'waiting for a slot in the same minute',
         );
         $this->logger->debug(
@@ -147,8 +152,9 @@ final class HeaderRateLimiter implements RateLimiterInterface
             return 0.0;
         }
 
-        if ($this->previousMinuteRequests > 0.0) {
-            $slot = RateLimitedClientInterface::WINDOW_SECONDS / $this->previousMinuteRequests;
+        $previousMinuteRequests = $this->previousMinuteRequests ?? 0.0;
+        if ($previousMinuteRequests > 0.0) {
+            $slot = RateLimitedClientInterface::WINDOW_SECONDS / $previousMinuteRequests;
             $requestTime = $countRequestTime + $slot;
             if ($requestTime < $this->countMinuteEnd) {
                 return $this->sleepUntil($requestTime, $remaining - 1, $limit, false);

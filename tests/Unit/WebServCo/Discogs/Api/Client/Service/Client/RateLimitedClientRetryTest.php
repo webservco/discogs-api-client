@@ -16,14 +16,14 @@ use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
+use WebServCo\Discogs\Api\Client\Service\Client\RetryAfterDelay;
 use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 
-/**
- * A 429 is tried again after 3 seconds, and from the sixth try after 60 seconds. A 500, 502, 503, 504 and a time out
- * are tried again at once. A request is tried 10 times at most.
- */
+use function array_fill;
+
 #[CoversClass(ClientStatistics::class)]
 #[CoversClass(RateLimitedClient::class)]
+#[CoversClass(RetryAfterDelay::class)]
 #[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitStateFactory::class)]
@@ -31,37 +31,61 @@ final class RateLimitedClientRetryTest extends TestCase
 {
     private const int TIMEOUT_CODE = 28;
 
-    public function testTooManyRequestsWithoutHeadersUsesNoFixedDelay(): void
+    public function testTooManyRequestsWithoutAQuotaWaitsAtLeastOneMinute(): void
     {
         $sampleFactory = new ResponseSampleFactory();
         $testResponseFactory = new TestResponseFactory();
         $response = $sampleFactory->createResponse('rate-limit-1');
-        $fixture = new RateLimitedClientFixture([$testResponseFactory->createResponse(429), $response]);
+        $fixture = new RateLimitedClientFixture(
+            [$testResponseFactory->createResponse(429), $response],
+            startTime: 56.0,
+        );
 
         self::assertSame($response, $fixture->sendRequest());
-        self::assertSame([], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(2, 1, 1, 0.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertSame([60.0], $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(2, 1, 1, 60.0), $fixture->getRateLimitedClient()->getStatistics());
     }
 
-    /**
-     * The extra 60 seconds apply to tries 6 through 10. The tenth response is returned.
-     */
+    #[DataProvider('provideRetryAfter')]
+    public function testTooManyRequestsUsesRetryAfter(string $header, float $delay): void
+    {
+        $responseFactory = new TestResponseFactory();
+        $response = $responseFactory->createResponse(200);
+        $limited = $responseFactory->createResponse(429)->withHeader('Retry-After', $header);
+        $fixture = new RateLimitedClientFixture([$limited, $response], secondsPerRequest: 0.5, startTime: 56.0);
+
+        self::assertSame($response, $fixture->sendRequest());
+        self::assertSame($delay > 0.0 ? [$delay] : [], $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(2, 1, 1, $delay), $fixture->getRateLimitedClient()->getStatistics());
+    }
+
     public function testTooManyRequestsWaitsLongerFromTheSixthTry(): void
     {
         $testResponseFactory = new TestResponseFactory();
-        $lastResponse = $testResponseFactory->createResponse(429);
-        $fixture = new RateLimitedClientFixture([...$this->createResponses(429, 9), $lastResponse]);
+        $limited = $testResponseFactory->createResponse(429)->withHeader('Retry-After', '1');
+        $fixture = new RateLimitedClientFixture(array_fill(0, 10, $limited));
 
-        self::assertSame($lastResponse, $fixture->sendRequest());
-        self::assertSame([60.0, 60.0, 60.0, 60.0, 60.0], $fixture->getTimeService()->getSleeps());
+        self::assertSame($limited, $fixture->sendRequest());
+        self::assertSame([1.0, 1.0, 1.0, 1.0, 60.0, 60.0, 60.0, 60.0, 60.0], $fixture->getTimeService()->getSleeps());
         self::assertSame(10, $fixture->getHttpClient()->getRequestCount());
-        self::assertEquals(new ClientStatistics(10, 9, 10, 300.0), $fixture->getRateLimitedClient()->getStatistics());
+        self::assertEquals(new ClientStatistics(10, 9, 10, 304.0), $fixture->getRateLimitedClient()->getStatistics());
     }
 
-    /**
-     * The real 429 says that no request remains. A reply received late in the minute waits for the next one.
-     */
-    public function testRealTooManyRequestsWaitsForTheNextMinute(): void
+    public function testFinalTooManyRequestsDelaysTheNextRequest(): void
+    {
+        $testResponseFactory = new TestResponseFactory();
+        $limited = $testResponseFactory->createResponse(429)->withHeader('Retry-After', '65');
+        $response = $testResponseFactory->createResponse(200);
+        $fixture = new RateLimitedClientFixture([...array_fill(0, 10, $limited), $response]);
+
+        self::assertSame($limited, $fixture->sendRequest());
+        self::assertCount(9, $fixture->getTimeService()->getSleeps());
+        self::assertSame($response, $fixture->sendRequest());
+        self::assertSame(array_fill(0, 10, 65.0), $fixture->getTimeService()->getSleeps());
+        self::assertEquals(new ClientStatistics(11, 9, 10, 650.0), $fixture->getRateLimitedClient()->getStatistics());
+    }
+
+    public function testRealTooManyRequestsWaitsForTheNextMinuteAndCapacity(): void
     {
         $responseSampleFactory = new ResponseSampleFactory();
         $fixture = new RateLimitedClientFixture([
@@ -70,8 +94,30 @@ final class RateLimitedClientRetryTest extends TestCase
         ], startTime: 56.0);
 
         self::assertSame(200, $fixture->sendRequest()->getStatusCode());
-        self::assertSame([5.5], $fixture->getTimeService()->getSleeps());
-        self::assertEquals(new ClientStatistics(2, 1, 1, 5.5), $fixture->getRateLimitedClient()->getStatistics());
+        $statistics = $fixture->getRateLimitedClient()->getStatistics();
+        self::assertSame(1, $statistics->tooManyRequestsCount);
+        self::assertSame(1, $statistics->retryCount);
+        self::assertEqualsWithDelta(4.5 + 120.0 / 61.0, $statistics->secondsWaited, 0.000001);
+    }
+
+    public function testTooManyRequestsWithAnEstimateStillWaitsForTheNextMinute(): void
+    {
+        $responseSampleFactory = new ResponseSampleFactory();
+        $available = $responseSampleFactory->createResponse('rate-limit-1');
+        $limited = $responseSampleFactory->createResponse('rate-limit-exceeded');
+        $fixture = new RateLimitedClientFixture([$available, $available, $limited, $available], startTime: 56.0);
+
+        $fixture->sendRequest();
+        $fixture->getTimeService()->advance(16.0);
+        $fixture->sendRequest();
+
+        self::assertSame($available, $fixture->sendRequest());
+        self::assertCount(1, $fixture->getTimeService()->getSleeps());
+        self::assertEqualsWithDelta(
+            48.5 + 120.0 / 61.0,
+            $fixture->getRateLimitedClient()->getStatistics()->secondsWaited,
+            0.000001,
+        );
     }
 
     #[DataProvider('provideServerErrors')]
@@ -145,6 +191,21 @@ final class RateLimitedClientRetryTest extends TestCase
         }
 
         self::assertEquals(new ClientStatistics(1, 0, 0, 0.0), $fixture->getRateLimitedClient()->getStatistics());
+    }
+
+    /** @return array<string,array{string,float}> */
+    public static function provideRetryAfter(): array
+    {
+        return [
+            'absolute date' => ['Thu, 01 Jan 1970 00:01:05 GMT', 8.5],
+            'invalid value' => ['tomorrow', 60.0],
+            'multiple values' => ['4, 8', 60.0],
+            'obsolete asctime date' => ['Thu Jan  1 00:01:05 1970', 8.5],
+            'obsolete RFC 850 date' => ['Thursday, 01-Jan-70 00:01:05 GMT', 8.5],
+            'past date' => ['Thu, 01 Jan 1970 00:00:55 GMT', 0.0],
+            'seconds' => ['004', 4.0],
+            'unrepresentable integer' => ['999999999999999999999999999999', 60.0],
+        ];
     }
 
     /**

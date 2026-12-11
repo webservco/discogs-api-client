@@ -17,14 +17,19 @@ use WebServCo\Discogs\Api\Client\Contract\Service\Time\TimeServiceInterface;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 
+use function floor;
 use function in_array;
+use function max;
 use function sprintf;
 
 final class RateLimitedClient implements RateLimitedClientInterface
 {
     private int $requestCount = 0;
 
+    private readonly RetryAfterDelay $retryAfter;
+
     private int $retryCount = 0;
+    private ?float $retryNotBefore = null;
 
     private float $secondsWaited = 0.0;
 
@@ -36,6 +41,7 @@ final class RateLimitedClient implements RateLimitedClientInterface
         private readonly RateLimiterInterface $rateLimiter,
         private readonly TimeServiceInterface $timeService,
     ) {
+        $this->retryAfter = new RetryAfterDelay();
     }
 
     #[Override]
@@ -72,16 +78,13 @@ final class RateLimitedClient implements RateLimitedClientInterface
     }
 
     /**
-     * Whether the response is one that is tried again, with an additional wait after repeated 429s.
+     * Whether the response is one that is tried again.
      */
     private function isRetried(ResponseInterface $response, int $attempt): bool
     {
         $statusCode = $response->getStatusCode();
         if ($statusCode === StatusCodeInterface::STATUS_TOO_MANY_REQUESTS) {
             $this->logRetry($attempt, 'status 429');
-            if ($attempt + 1 >= self::TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY) {
-                $this->sleep(self::TOO_MANY_REQUESTS_LONG_DELAY_SECONDS, 'status 429');
-            }
 
             return true;
         }
@@ -108,6 +111,7 @@ final class RateLimitedClient implements RateLimitedClientInterface
      */
     private function sendAttempt(RequestInterface $request, int $attempt): ResponseInterface
     {
+        $this->waitAfterTooManyRequests();
         $this->secondsWaited += $this->rateLimiter->waitBeforeRequest();
         $this->requestCount += 1;
         if ($attempt > 1) {
@@ -125,9 +129,53 @@ final class RateLimitedClient implements RateLimitedClientInterface
         $this->rateLimiter->recordRequest($response);
         if ($response->getStatusCode() === StatusCodeInterface::STATUS_TOO_MANY_REQUESTS) {
             $this->tooManyRequestsCount += 1;
+            $this->scheduleRateLimitRetry($response, $attempt);
         }
 
         return $response;
+    }
+
+    private function scheduleRateLimitRetry(ResponseInterface $response, int $attempt): void
+    {
+        $now = $this->timeService->now();
+        $delay = $this->retryAfter->read($response->getHeaderLine('Retry-After'), $now)
+            ?? $this->getNextMinuteDelay($now);
+        if ($attempt + 1 >= self::TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY) {
+            $delay = max($delay, self::TOO_MANY_REQUESTS_LONG_DELAY_SECONDS);
+        }
+
+        $this->retryNotBefore = $now + $delay;
+    }
+
+    private function getNextMinuteDelay(float $now): float
+    {
+        $secondsToMinute = (floor($now / self::WINDOW_SECONDS) + 1.0) * self::WINDOW_SECONDS - $now;
+        $delay = $secondsToMinute + self::MINUTE_MARGIN_SECONDS;
+        $state = $this->rateLimiter->getRateLimitState();
+        $limit = $state->limit;
+        if ($limit === null || $limit < 1) {
+            return max($delay, self::WINDOW_SECONDS);
+        }
+
+        // On a 429, the next minute can start with more than the limit left to drain.
+        $used = $state->used ?? $limit - ($state->remaining ?? 0);
+        $upperBound = max((float) $limit, (float) $used + 1.0);
+
+        return $delay + self::WINDOW_SECONDS * ($upperBound - (float) ($limit - 1)) / $upperBound;
+    }
+
+    private function waitAfterTooManyRequests(): void
+    {
+        if ($this->retryNotBefore === null) {
+            return;
+        }
+        $seconds = $this->retryNotBefore - $this->timeService->now();
+        $this->retryNotBefore = null;
+        if ($seconds <= 0.0) {
+            return;
+        }
+
+        $this->sleep($seconds, 'status 429');
     }
 
     private function sleep(float $seconds, string $reason): void

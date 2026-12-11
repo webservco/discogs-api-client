@@ -22,7 +22,7 @@ interface RateLimitedClientInterface extends ClientInterface
     public const int MAX_ATTEMPTS = 10;
 
     /**
-     * A first count within this many seconds of the end of a minute is too late to estimate the previous minute.
+     * A count within this many seconds of the end of a minute is too late to estimate the previous minute.
      */
     public const float MINUTE_ESTIMATE_CUTOFF_SECONDS = 5.0;
 
@@ -53,7 +53,7 @@ interface RateLimitedClientInterface extends ClientInterface
     public const int TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY = 6;
 
     /**
-     * The additional wait after a 429, from `TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY` on.
+     * The minimum delay after a 429, from `TOO_MANY_REQUESTS_LONG_DELAY_FROM_TRY` on.
      */
     public const float TOO_MANY_REQUESTS_LONG_DELAY_SECONDS = 60.0;
 

@@ -16,6 +16,7 @@ use WebServCo\Discogs\Api\Client\Factory\RateLimit\RateLimitStateFactory;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 use WebServCo\Discogs\Api\Client\Service\Client\RateLimitedClient;
+use WebServCo\Discogs\Api\Client\Service\Client\RetryAfterDelay;
 use WebServCo\Discogs\Api\Client\Service\RateLimit\HeaderRateLimiter;
 
 use function array_column;
@@ -25,6 +26,7 @@ use function array_column;
 #[UsesClass(HeaderRateLimiter::class)]
 #[UsesClass(RateLimitState::class)]
 #[UsesClass(RateLimitStateFactory::class)]
+#[UsesClass(RetryAfterDelay::class)]
 final class RateLimitedClientTest extends TestCase
 {
     /**
@@ -81,8 +83,7 @@ final class RateLimitedClientTest extends TestCase
         self::assertSame([LogLevel::DEBUG, LogLevel::DEBUG, LogLevel::DEBUG], array_column($records, 'level'));
         self::assertSame([
             'Trying the request again after status 429 (try 2 of 10).',
-            'Waiting 1.000 seconds: the last response leaves -1 of 60 requests, estimated 60.00 '
-                . 'from the previous minute, waiting for a slot in the same minute.',
+            'Waiting 62.467 seconds: status 429.',
             'Trying the request again after status 503 (try 3 of 10).',
         ], array_column($records, 'message'));
     }
