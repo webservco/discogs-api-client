@@ -13,12 +13,11 @@ use function max;
 use function str_replace;
 use function trim;
 
-use const DATE_RFC7231;
 use const PHP_INT_MAX;
 
 final class RetryAfterDelay
 {
-    private const array HTTP_DATE_FORMATS = [DATE_RFC7231, 'l, d-M-y H:i:s \G\M\T', 'D M j H:i:s Y'];
+    private const array HTTP_DATE_FORMATS = ['D, d M Y H:i:s \G\M\T', 'l, d-M-y H:i:s \G\M\T', 'D M j H:i:s Y'];
 
     public function read(string $header, float $now): ?float
     {
