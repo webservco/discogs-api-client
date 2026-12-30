@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\WebServCo\Discogs\Api\Client\Factory\Url;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use PHPUnit\Framework\TestCase;
@@ -16,6 +17,20 @@ use WebServCo\Discogs\Api\Client\Model\Enum\Currency;
 #[UsesClass(Currency::class)]
 final class UrlFactoryTest extends TestCase
 {
+    public function testInvalidCollectionPage(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->createUrlFactory()->createCollectionItemsUrl('example', 0);
+    }
+
+    public function testInvalidCollectionFolder(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+
+        $this->createUrlFactory()->createCollectionItemsUrl('example', 1, -1);
+    }
+
     public function testReleaseUrl(): void
     {
         self::assertSame(

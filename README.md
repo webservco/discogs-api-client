@@ -2,7 +2,7 @@
 
 A PHP component/library. Please see [webservco/sandbox](https://webservco.github.io/sandbox/) for an example project using these types of components.
 
-PHP client for the Discogs API. Fetch release community data and marketplace statistics as typed objects, with the client handling rate limits and retries.
+PHP client for the Discogs API. Fetch collections, release community data and marketplace statistics as typed objects, with the client handling rate limits and retries.
 
 Pass in a PSR-18 HTTP client, a PSR-17 request factory and a PSR-3 logger. The `webservco/http-client` package supplies the client. For the request factory, use `webservco/http`. Settings factories read through the `webservco/configuration` getter. [PSR-18](https://www.php-fig.org/psr/psr-18/), [PSR-17](https://www.php-fig.org/psr/psr-17/), [PSR-3](https://www.php-fig.org/psr/psr-3/)
 
@@ -38,10 +38,12 @@ $authorizationService = new PersonalService(
     new PersonalSettingsFactory($configurationGetter)->createPersonalSettings(),
 );
 
+// $httpClient: \Psr\Http\Client\ClientInterface, $logger: \Psr\Log\LoggerInterface
+$client = new RateLimitedClientFactory($httpClient, $logger)->createRateLimitedClient();
+
 // \WebServCo\Discogs\Api\Client\Contract\Service\Endpoint\ReleaseEndpointServiceInterface
 $releaseEndpointService = new ReleaseEndpointService(
-    // $httpClient: \Psr\Http\Client\ClientInterface, $logger: \Psr\Log\LoggerInterface
-    new RateLimitedClientFactory($httpClient, $logger)->createRateLimitedClient(),
+    $client,
     // $requestFactory: \Psr\Http\Message\RequestFactoryInterface
     new AuthenticatedRequestFactory($authorizationService, $requestFactory, $clientSettings),
     new UrlFactory($clientSettings),
@@ -98,8 +100,28 @@ $oauthRequestFactoryFactory = new OAuthRequestFactoryFactory(
 // $accessToken: \WebServCo\DiscogsAuthentication\Model\DataTransfer\AccessToken, from the login.
 // \WebServCo\Discogs\Api\Client\Contract\Factory\RequestFactoryInterface
 $userRequestFactory = $oauthRequestFactoryFactory->createRequestFactory($accessToken);
-$request = $userRequestFactory->createGetRequest(new UrlFactory($clientSettings)->createUserUrl($username));
+$urls = new UrlFactory($clientSettings);
+$response = $client->sendGetRequest($userRequestFactory, $urls->createUserUrl($username));
 ```
+
+Use `sendGetRequest()` or an endpoint service with OAuth. Each attempt builds a request after any wait, so the OAuth service generates a new header even on retries. PSR-18 `sendRequest()` reuses the supplied request. Share the client across users and create a request factory for each token.
+
+### Collection
+
+```php
+use WebServCo\Discogs\Api\Client\Service\Endpoint\CollectionEndpointService;
+use WebServCo\Discogs\Api\Client\Service\Reader\CollectionReader;
+
+$collection = new CollectionEndpointService($client, $userRequestFactory, $urls);
+$reader = new CollectionReader();
+$fields = $reader->readFields($jsonResponseDecoder->decodeAsObject($collection->getFields($username)));
+$folders = $reader->readFolders($jsonResponseDecoder->decodeAsObject($collection->getFolders($username)));
+$page = $reader->readItems($jsonResponseDecoder->decodeAsObject($collection->getItems($username, 1)));
+```
+
+`getItems($username, $page, $folderId = 0)` requests 100 copies in ascending order of date added. Folder 0 contains all copies. `CollectionPage` has the numeric `page`, `pages`, `perPage` and `items` (total) and the `releases` on this page. Use the numbers for pagination. The response can omit links.
+
+`decodeAsObject()` keeps JSON objects distinct from lists, including an empty `releases` array. The reader keeps ordered dropdown options, textarea line counts, folder counts and each copy’s release ID, instance ID, folder ID, rating, date with its numeric offset, thumbnail and notes. Absent notes give an empty list. Note values retain whitespace and empty strings. A missing or invalid `date_added` fails the read. Keep private responses out of logs and fixtures.
 
 ---
 
@@ -108,10 +130,12 @@ $request = $userRequestFactory->createGetRequest(new UrlFactory($clientSettings)
 | Interface | Implementation | Purpose |
 | --- | --- | --- |
 | `Contract\Factory\RequestFactoryInterface` | `Factory\Request\AuthenticatedRequestFactory`, `UnauthenticatedRequestFactory` | Builds GET requests with `Accept` and `User-Agent`. The authenticated factory adds `Authorization`. |
-| `Contract\Factory\UrlFactoryInterface` | `Factory\Url\UrlFactory` | Builds URLs for releases, user profiles and marketplace stats. |
+| `Contract\Factory\UrlFactoryInterface` | `Factory\Url\UrlFactory` | Builds URLs for collections, releases, user profiles and marketplace stats. |
 | `Contract\Service\Client\RateLimitedClientInterface` | `Service\Client\RateLimitedClient` | Paces and retries PSR-18 requests and exposes the latest rate-limit headers and request statistics. Create it with `Factory\Client\RateLimitedClientFactory`. |
+| `Contract\Service\Endpoint\CollectionEndpointServiceInterface` | `Service\Endpoint\CollectionEndpointService` | Fetches collection fields, folders or a page of copies. |
 | `Contract\Service\Endpoint\ReleaseEndpointServiceInterface` | `Service\Endpoint\ReleaseEndpointService` | Fetches a release or its marketplace stats. |
-| `Contract\Service\Reader\JsonResponseDecoderInterface` | `Service\Reader\JsonResponseDecoder` | Decodes a 200 response with a JSON object into an array. It throws `Exception\ApiResponseException` for other statuses or an invalid body, using the HTTP status as the exception code for a failed response and 0 for an unreadable 200 response. It includes the body's `message` field when present. |
+| `Contract\Service\Reader\CollectionReaderInterface` | `Service\Reader\CollectionReader` | Reads lists of `CollectionField` and `CollectionFolder` objects and a `CollectionPage`. |
+| `Contract\Service\Reader\JsonResponseDecoderInterface` | `Service\Reader\JsonResponseDecoder` | Decodes a 200 response with a JSON object into an array or `stdClass`. It throws `Exception\ApiResponseException` for other statuses or an invalid body, using the HTTP status as the exception code for a failed response and 0 for an unreadable 200 response. It includes the body's `message` field when present. |
 | `Contract\Service\Reader\MarketplaceStatisticsReaderInterface` | `Service\Reader\MarketplaceStatisticsReader` | Reads the number for sale, the lowest price (a `Price` with a value and currency), and whether Discogs has blocked the release from sale. Returns `Model\DataTransfer\Result\MarketplaceStatistics`. |
 | `Contract\Service\Reader\ReleaseCommunityReaderInterface` | `Service\Reader\ReleaseCommunityReader` | Reads the have and want counts, plus the number and average of ratings, into `Model\DataTransfer\Result\ReleaseCommunity`. |
 | `Contract\Service\Time\TimeServiceInterface` | `Service\Time\TimeService` | Provides sleep and wall-clock time in fractional seconds since the Unix epoch. Tests can pass in their own clock. |

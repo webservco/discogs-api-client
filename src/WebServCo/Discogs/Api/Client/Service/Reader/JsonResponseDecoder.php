@@ -8,6 +8,7 @@ use Fig\Http\Message\StatusCodeInterface;
 use JsonException;
 use Override;
 use Psr\Http\Message\ResponseInterface;
+use stdClass;
 use WebServCo\Discogs\Api\Client\Contract\Service\Reader\JsonResponseDecoderInterface;
 use WebServCo\Discogs\Api\Client\Exception\ApiResponseException;
 
@@ -23,6 +24,22 @@ use const JSON_THROW_ON_ERROR;
 
 final readonly class JsonResponseDecoder implements JsonResponseDecoderInterface
 {
+    #[Override]
+    public function decodeAsObject(ResponseInterface $response): stdClass
+    {
+        try {
+            $data = json_decode($this->readBody($response), false, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException $exception) {
+            throw new ApiResponseException('The response is not JSON.', 0, $exception);
+        }
+
+        if (!$data instanceof stdClass) {
+            throw new ApiResponseException('The response is not a JSON object.');
+        }
+
+        return $data;
+    }
+
     // Decoded JSON holds values of any type.
     // @phpcs:disable SlevomatCodingStandard.TypeHints.DisallowMixedTypeHint.DisallowedMixedTypeHint
 
@@ -31,6 +48,11 @@ final readonly class JsonResponseDecoder implements JsonResponseDecoderInterface
      */
     #[Override]
     public function decode(ResponseInterface $response): array
+    {
+        return $this->decodeObject($this->readBody($response));
+    }
+
+    private function readBody(ResponseInterface $response): string
     {
         $body = (string) $response->getBody();
         $statusCode = $response->getStatusCode();
@@ -41,7 +63,7 @@ final readonly class JsonResponseDecoder implements JsonResponseDecoderInterface
             );
         }
 
-        return $this->decodeObject($body);
+        return $body;
     }
 
     /**

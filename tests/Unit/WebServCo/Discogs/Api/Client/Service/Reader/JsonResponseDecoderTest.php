@@ -34,6 +34,23 @@ final class JsonResponseDecoderTest extends TestCase
         );
     }
 
+    #[DataProvider('provideBodiesThatAreNotAnObject')]
+    public function testObjectDecodingRejectsNonObjects(string $body): void
+    {
+        $this->expectException(ApiResponseException::class);
+        $this->expectExceptionMessageIs('The response is not a JSON object.');
+
+        new JsonResponseDecoder()->decodeAsObject(new TestResponseFactory()->createResponseWithBody(200, $body));
+    }
+
+    public function testObjectDecodingRejectsInvalidJson(): void
+    {
+        $this->expectException(ApiResponseException::class);
+        $this->expectExceptionMessageIs('The response is not JSON.');
+
+        new JsonResponseDecoder()->decodeAsObject(new TestResponseFactory()->createResponseWithBody(200, '{'));
+    }
+
     public function testEmptyObject(): void
     {
         self::assertSame(

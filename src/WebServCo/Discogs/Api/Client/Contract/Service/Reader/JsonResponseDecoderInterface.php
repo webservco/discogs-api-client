@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace WebServCo\Discogs\Api\Client\Contract\Service\Reader;
 
 use Psr\Http\Message\ResponseInterface;
+use stdClass;
 
 interface JsonResponseDecoderInterface
 {
@@ -18,4 +19,9 @@ interface JsonResponseDecoderInterface
      * @phpcs:enable
      */
     public function decode(ResponseInterface $response): array;
+
+    /**
+     * Preserve JSON objects inside the response so an empty object cannot pass for an empty list.
+     */
+    public function decodeAsObject(ResponseInterface $response): stdClass;
 }

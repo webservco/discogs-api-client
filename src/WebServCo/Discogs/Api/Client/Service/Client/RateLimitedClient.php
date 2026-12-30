@@ -11,6 +11,7 @@ use Psr\Http\Client\ClientInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
+use WebServCo\Discogs\Api\Client\Contract\Factory\RequestFactoryInterface;
 use WebServCo\Discogs\Api\Client\Contract\Service\Client\RateLimitedClientInterface;
 use WebServCo\Discogs\Api\Client\Contract\Service\RateLimit\RateLimiterInterface;
 use WebServCo\Discogs\Api\Client\Contract\Service\Time\TimeServiceInterface;
@@ -61,20 +62,35 @@ final class RateLimitedClient implements RateLimitedClientInterface
         );
     }
 
-    /**
-     * After the last try: the last response, or the last client exception.
-     */
+    #[Override]
+    public function sendGetRequest(RequestFactoryInterface $requestFactory, string $url): ResponseInterface
+    {
+        return $this->sendWithRetries(static function () use ($requestFactory, $url): RequestInterface {
+            return $requestFactory->createGetRequest($url);
+        });
+    }
+
     #[Override]
     public function sendRequest(RequestInterface $request): ResponseInterface
     {
+        return $this->sendWithRetries(static function () use ($request): RequestInterface {
+            return $request;
+        });
+    }
+
+    /**
+     * @param callable():\Psr\Http\Message\RequestInterface $createRequest
+     */
+    private function sendWithRetries(callable $createRequest): ResponseInterface
+    {
         for ($attempt = 1; $attempt < self::MAX_ATTEMPTS; $attempt += 1) {
-            $response = $this->tryRequest($request, $attempt);
+            $response = $this->tryRequest($createRequest, $attempt);
             if ($response !== null) {
                 return $response;
             }
         }
 
-        return $this->sendAttempt($request, self::MAX_ATTEMPTS);
+        return $this->sendAttempt($createRequest, self::MAX_ATTEMPTS);
     }
 
     /**
@@ -108,11 +124,14 @@ final class RateLimitedClient implements RateLimitedClientInterface
 
     /**
      * One try: waits as the rate limit asks, sends, and keeps the time and the counts.
+     *
+     * @param callable():\Psr\Http\Message\RequestInterface $createRequest
      */
-    private function sendAttempt(RequestInterface $request, int $attempt): ResponseInterface
+    private function sendAttempt(callable $createRequest, int $attempt): ResponseInterface
     {
         $this->waitAfterTooManyRequests();
         $this->secondsWaited += $this->rateLimiter->waitBeforeRequest();
+        $request = $createRequest();
         $this->requestCount += 1;
         if ($attempt > 1) {
             $this->retryCount += 1;
@@ -190,11 +209,13 @@ final class RateLimitedClient implements RateLimitedClientInterface
 
     /**
      * One try that is not the last: null when the request is to be tried again.
+     *
+     * @param callable():\Psr\Http\Message\RequestInterface $createRequest
      */
-    private function tryRequest(RequestInterface $request, int $attempt): ?ResponseInterface
+    private function tryRequest(callable $createRequest, int $attempt): ?ResponseInterface
     {
         try {
-            $response = $this->sendAttempt($request, $attempt);
+            $response = $this->sendAttempt($createRequest, $attempt);
         } catch (ClientExceptionInterface $exception) {
             if ($exception->getCode() !== self::TIMEOUT_CODE) {
                 throw $exception;

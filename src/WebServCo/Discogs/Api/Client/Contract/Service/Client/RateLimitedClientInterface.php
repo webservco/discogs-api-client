@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace WebServCo\Discogs\Api\Client\Contract\Service\Client;
 
 use Psr\Http\Client\ClientInterface;
+use Psr\Http\Message\ResponseInterface;
+use WebServCo\Discogs\Api\Client\Contract\Factory\RequestFactoryInterface;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientStatistics;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\RateLimit\RateLimitState;
 
@@ -61,6 +63,12 @@ interface RateLimitedClientInterface extends ClientInterface
      * The length of a clock minute. The previous minute's requests drain evenly over the current minute.
      */
     public const float WINDOW_SECONDS = 60.0;
+
+    /**
+     * Build the GET after pacing on every attempt. Use this for OAuth so each send gets a fresh header.
+     * PSR-18 sendRequest() takes an already prepared request.
+     */
+    public function sendGetRequest(RequestFactoryInterface $requestFactory, string $url): ResponseInterface;
 
     /**
      * The counts since the client was created.

@@ -47,6 +47,14 @@ final class QueueHttpClient implements ClientInterface
         return $request;
     }
 
+    /**
+     * @return array<int,\Psr\Http\Message\RequestInterface>
+     */
+    public function getRequests(): array
+    {
+        return $this->requests;
+    }
+
     public function getRequestCount(): int
     {
         return count($this->requests);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WebServCo\Discogs\Api\Client\Factory\Url;
 
+use InvalidArgumentException;
 use Override;
 use WebServCo\Discogs\Api\Client\Contract\Factory\UrlFactoryInterface;
 use WebServCo\Discogs\Api\Client\Model\DataTransfer\Client\ClientSettings;
@@ -16,6 +17,33 @@ final readonly class UrlFactory implements UrlFactoryInterface
 {
     public function __construct(private ClientSettings $clientSettings)
     {
+    }
+
+    #[Override]
+    public function createCollectionFieldsUrl(string $username): string
+    {
+        return $this->createUserUrl($username) . '/collection/fields';
+    }
+
+    #[Override]
+    public function createCollectionFoldersUrl(string $username): string
+    {
+        return $this->createUserUrl($username) . '/collection/folders';
+    }
+
+    #[Override]
+    public function createCollectionItemsUrl(string $username, int $page, int $folderId = 0): string
+    {
+        if ($page < 1 || $folderId < 0) {
+            throw new InvalidArgumentException('Expected a positive page and a non-negative folder ID.');
+        }
+
+        return sprintf(
+            '%s/%d/releases?sort=added&sort_order=asc&per_page=100&page=%d',
+            $this->createCollectionFoldersUrl($username),
+            $folderId,
+            $page,
+        );
     }
 
     #[Override]

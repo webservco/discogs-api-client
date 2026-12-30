@@ -24,18 +24,18 @@ final readonly class ReleaseEndpointService implements ReleaseEndpointServiceInt
     #[Override]
     public function getMarketplaceStatistics(int $releaseId, ?Currency $currency): ResponseInterface
     {
-        return $this->rateLimitedClient->sendRequest(
-            $this->requestFactory->createGetRequest(
-                $this->urlFactory->createMarketplaceStatisticsUrl($releaseId, $currency),
-            ),
+        return $this->rateLimitedClient->sendGetRequest(
+            $this->requestFactory,
+            $this->urlFactory->createMarketplaceStatisticsUrl($releaseId, $currency),
         );
     }
 
     #[Override]
     public function getRelease(int $releaseId): ResponseInterface
     {
-        return $this->rateLimitedClient->sendRequest(
-            $this->requestFactory->createGetRequest($this->urlFactory->createReleaseUrl($releaseId)),
+        return $this->rateLimitedClient->sendGetRequest(
+            $this->requestFactory,
+            $this->urlFactory->createReleaseUrl($releaseId),
         );
     }
 }
